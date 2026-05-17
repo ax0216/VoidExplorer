@@ -13,16 +13,16 @@ No art, no audio, no shop, no menu. Pure mechanics. Polish comes next.
 
 ## 0. Project assumptions
 
-- **Unity 6** (any 6000.x).
-- **Template:** 2D (URP).
-- **Repo layout:** this repo is just the `Assets/` tree (plus this guide). Two ways to use it:
-  1. Create a fresh Unity 6 *2D (URP)* project, **close Unity**, then copy this repo's `Assets/` folder into your project root (merging with the existing `Assets/`).
-  2. Or open this folder directly as a Unity project — Unity will create the missing `Library/`, `ProjectSettings/`, and `Packages/` folders on first launch.
-- **Required packages** (install via `Window → Package Manager → Unity Registry`):
-  - `Input System` (latest, ≥ 1.7).
-  - `TextMeshPro` (auto-installed with URP, but verify).
-  - `Universal RP` (already in the URP template).
-- **Active Input Handling:** `Edit → Project Settings → Player → Other Settings → Active Input Handling = Input System Package (New)`. When prompted, let the editor restart.
+- **Unity 6** (any 6000.x). The repo is pinned to `6000.0.32f1` in `ProjectSettings/ProjectVersion.txt`; if you have a different Unity 6 patch installed, either install that exact version via Unity Hub *or* edit the version string in that file to your installed patch.
+- **Repo layout:** this repo ships the minimum Unity project skeleton:
+  - `Assets/` — scripts + the Input Actions asset.
+  - `Packages/manifest.json` — pre-declares Input System, URP, 2D feature, UGUI, etc., so Unity restores them automatically on first open.
+  - `ProjectSettings/ProjectVersion.txt` — lets Unity Hub recognize the folder as a Unity project.
+  - Unity will generate the rest (`Library/`, the remaining `ProjectSettings/*.asset` defaults) on first launch.
+- **How to open it** (two equivalent paths):
+  - *Unity Hub → Add project from repository:* point it at this repo + branch. It will clone and recognize the project (the "No Unity projects found" error is what happens when `ProjectSettings/ProjectVersion.txt` is missing).
+  - *Unity Hub → Add → Add project from disk:* clone the repo yourself and point Hub at the folder.
+- **Active Input Handling:** the *only* Project Settings change you must make on first open is `Edit → Project Settings → Player → Other Settings → Active Input Handling = Input System Package (New)`. The editor will restart. (All other settings — Physics 2D values, the `JettisonedDebris` layer, portrait orientation — are covered in §1.)
 - **TextMeshPro essentials:** import on first prompt or via `Window → TextMeshPro → Import TMP Essentials`. The HUD uses TMP.
 
 The scripts in `Assets/Scripts/` are namespaced under `VoidExplorer.*` and
