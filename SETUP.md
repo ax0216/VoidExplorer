@@ -1,206 +1,126 @@
 # VoidExplorer — Day 1 Setup Guide
 
-This guide walks you through building the **core one-touch staging loop** of
-VoidExplorer from a fresh Unity 6 2D (URP) project. After completing it, the
-rocket will: sit on a launch pad, auto-ignite its bottom stage after a short
-beat, burn each stage with a visible fuel column and a green sweet-spot band,
-jettison stages on tap with a Perfect / Good / Bad result, coast after the
-last stage, and end the run when it falls back down.
+This guide walks you through wiring the **core one-touch staging loop** of
+VoidExplorer on top of the four scripts shipped in this repo. After
+following it, the rocket will: sit on a launch pad, auto-ignite its bottom
+stage after a short beat, burn each stage with a visible fuel column and a
+green sweet-spot band, jettison stages on tap with a Perfect / Good / Bad
+result, coast after the last stage, and auto-reload the scene when it
+falls back to the pad.
 
 No art, no audio, no shop, no menu. Pure mechanics. Polish comes next.
 
 ---
 
-## 0. Project assumptions
+## 0. The four scripts (and where everything lives)
 
-- **Unity 6** (any 6000.x). The repo is pinned to `6000.0.32f1` in `ProjectSettings/ProjectVersion.txt`; if you have a different Unity 6 patch installed, either install that exact version via Unity Hub *or* edit the version string in that file to your installed patch.
-- **Repo layout:** this repo ships the minimum Unity project skeleton:
-  - `Assets/` — scripts + the Input Actions asset.
-  - `Packages/manifest.json` — pre-declares Input System, URP, 2D feature, UGUI, etc., so Unity restores them automatically on first open.
-  - `ProjectSettings/ProjectVersion.txt` — lets Unity Hub recognize the folder as a Unity project.
-  - Unity will generate the rest (`Library/`, the remaining `ProjectSettings/*.asset` defaults) on first launch.
-- **How to open it** (two equivalent paths):
-  - *Unity Hub → Add project from repository:* point it at this repo + branch. It will clone and recognize the project (the "No Unity projects found" error is what happens when `ProjectSettings/ProjectVersion.txt` is missing).
-  - *Unity Hub → Add → Add project from disk:* clone the repo yourself and point Hub at the folder.
-- **Active Input Handling:** the *only* Project Settings change you must make on first open is `Edit → Project Settings → Player → Other Settings → Active Input Handling = Input System Package (New)`. The editor will restart. (All other settings — Physics 2D values, the `JettisonedDebris` layer, portrait orientation — are covered in §1.)
-- **TextMeshPro essentials:** import on first prompt or via `Window → TextMeshPro → Import TMP Essentials`. The HUD uses TMP.
+```
+Assets/
+  Input/
+    GameInput.inputactions      ← New Input System asset, one Tap action
+  Scripts/
+    RocketController.cs         ← Rigidbody2D wrapper, run-end detection
+    StageManager.cs             ← Stages + burn loop + tap + jettison + debris
+    FuelBurner.cs               ← Visual driver: fuel fill, flame, green bar
+    CameraFollow.cs             ← Smooth Y-only camera follow
+```
 
-The scripts in `Assets/Scripts/` are namespaced under `VoidExplorer.*` and
-compile into the default `Assembly-CSharp`. No `.asmdef` files are needed.
+All four are in `namespace VoidExplorer` and compile into the default
+`Assembly-CSharp` (no `.asmdef` files).
 
 ---
 
-## 1. Project Settings
+## 1. Project setup
 
-### 1a. Physics 2D
-`Edit → Project Settings → Physics 2D`
-- **Gravity:** `X = 0`, `Y = -9.81` (we tame it on each Rigidbody via `gravityScale`, so leave the world value realistic).
-- **Default Contact Offset:** `0.01`
-- **Velocity Iterations:** `10`
-- **Position Iterations:** `4`
-
-### 1b. Time
-`Edit → Project Settings → Time`
-- **Fixed Timestep:** `0.0166667` (60 Hz). Critical for thrust to feel consistent.
-
-### 1c. URP 2D Renderer
-The default 2D (URP) template already ships with a `Renderer2D`. Confirm:
-- `Assets/Settings/Renderer2D.asset` exists.
-- `Assets/Settings/UniversalRP.asset` references it.
-- `Edit → Project Settings → Graphics → Scriptable Render Pipeline Settings` is set to `UniversalRP.asset`.
-- `Edit → Project Settings → Quality → Render Pipeline Asset` is set per quality level.
-
-### 1d. Player
-`Edit → Project Settings → Player`
-- **Resolution and Presentation → Default Screen Orientation:** `Portrait`.
-- **Resolution and Presentation → Allowed Orientations for Auto Rotation:** Portrait + Portrait Upside Down only.
-- **Aspect ratio:** in the Game view, pick **9:16 Portrait** (or **Free Aspect** while iterating).
-
-### 1e. Layers
-`Edit → Project Settings → Tags and Layers`
-- Add a **User Layer** named **`JettisonedDebris`** (any free slot, e.g. 8).
-- Then `Edit → Project Settings → Physics 2D → Layer Collision Matrix`:
-  - Uncheck the box where `JettisonedDebris` intersects the rocket's layer (`Default` is fine for Day 1).
-  - This stops dropped stages from re-colliding with the live rocket.
+- **Unity 6** (any 6000.x). The repo is pinned to `6000.0.32f1` in `ProjectSettings/ProjectVersion.txt` — install that exact patch via Unity Hub, or edit the file to match the patch you have.
+- `Packages/manifest.json` already declares Input System, URP, 2D feature, UGUI, etc., so Hub restores them on first open.
+- **Active Input Handling:** `Edit → Project Settings → Player → Other Settings → Active Input Handling = Input System Package (New)`. Editor will restart.
+- **Physics 2D:** `Edit → Project Settings → Physics 2D → Gravity = (0, -9.81)`. RocketController dampens this per-body, so leave the world value realistic.
+- **Time:** `Fixed Timestep = 0.0166667` (60 Hz).
+- **Player → Default Screen Orientation:** `Portrait`.
+- **Game view aspect:** `9:16 Portrait`.
+- **Layers** (`Edit → Project Settings → Tags and Layers`): add a User Layer named **`JettisonedDebris`** (e.g. slot 8). Then `Physics 2D → Layer Collision Matrix`: uncheck the box where `JettisonedDebris` meets the layer your rocket lives on (`Default` is fine for Day 1). This stops detached stages from punching the live rocket on their way down.
 
 ---
 
 ## 2. Input
 
-The Input Action asset is already on disk at `Assets/Input/GameInput.inputactions`.
+The Input Action asset at `Assets/Input/GameInput.inputactions` already
+defines a single action map (`Gameplay`) with one action (`Tap`) bound to:
 
-It defines a single action map (`Gameplay`) with one action (`Tap`) bound to:
 - `<Mouse>/leftButton`
 - `<Touchscreen>/primaryTouch/press`
 - `<Keyboard>/space` (handy in the Editor)
 
-You will not need to open the editor for it. We expose it to scripts via an
-**InputActionReference** that you'll drag into the StageManager Inspector
-(see §5).
-
-> **If the file does not show up in the editor:** select it in the Project
-> window, in the Inspector enable **Generate C# Class** (optional), and
-> click **Apply**. Then re-import.
+You don't need to open the asset in the editor. We expose it to scripts
+via an `InputActionReference` that you'll drag into `StageManager` in §4.
 
 ---
 
-## 3. Folder layout
+## 3. Build one Stage prefab
 
-Everything below is already created. Verify your Project window matches:
+This is the shape of one rung of the rocket. We'll build it once and
+instance it three times in §4.
 
-```
-Assets/
-  Input/
-    GameInput.inputactions
-  Scripts/
-    Camera/
-      CameraFollow.cs
-    Game/
-      GameManager.cs
-      HUDController.cs
-    Rocket/
-      FuelBurner.cs
-      JettisonedStagePiece.cs
-      RocketController.cs
-      Stage.cs
-      StageManager.cs
-      SweetSpotBar.cs
-  Prefabs/    (you'll create these in §4-5)
-  Scenes/
-    Game.unity   (you'll create this in §6)
-```
+### 3a. Empty parent
+1. In an empty scene, `GameObject → Create Empty`. Name it **`Stage`**. Reset Transform.
 
----
-
-## 4. Build the Stage prefab
-
-A single Stage is a small hierarchy. We'll build it once and instance it
-three times for a 3-stage rocket.
-
-### 4a. Empty parent
-1. In an empty scene, `GameObject → Create Empty`. Name it **`Stage`**.
-2. Reset its Transform.
-
-### 4b. Body sprite (the visible chunk of rocket)
+### 3b. Body sprite
 1. Right-click `Stage → 2D Object → Sprites → Square`. Name it **`Body`**.
-2. Set the Sprite Renderer color to a metallic grey (e.g. `#B4B7BD`).
-3. Set its scale to `X=0.6, Y=1.0, Z=1`. (Stages are ~0.6 units wide × 1 unit tall.)
-4. Sorting Layer: `Default`, Order in Layer: `10`.
+2. Sprite Renderer color: `#B4B7BD` (metallic grey).
+3. Local position: `0, 0, 0`. Scale: `X=0.6, Y=1.0, Z=1`. (Body spans local Y `-0.5` to `+0.5`.)
+4. Order in Layer: `10`.
 
-### 4c. Fuel column (the burnable rectangle)
-1. Right-click `Stage → 2D Object → Sprites → Square`. Name it **`FuelFill`**.
-2. Color: yellow-orange (`#F2A23B`).
-3. Scale: `X=0.5, Y=1.0, Z=1` — at this scale a default 1-unit-tall Square spans the full stage height (`-0.5` to `+0.5` in local Y).
-4. **Local position:** `X=0, Y=0, Z=-0.01` (just in front of the body, centered on the stage). At runtime `FuelBurner` adjusts both `localScale.y` and `localPosition.y` so the top edge stays pinned at `topLocalY` while the bottom edge rises with the flame.
-5. Order in Layer: `11`.
+### 3c. FuelFill
+1. `Stage → 2D Object → Sprites → Square`. Name **`FuelFill`**.
+2. Color: `#F2A23B` (orange).
+3. **Local position: `0, 0, -0.01`. Scale: `X=0.5, Y=1.0, Z=1`** — at this scale the default unit-square spans the full column. `FuelBurner` rewrites both `localPosition.y` and `localScale.y` every frame so the top edge stays pinned at `topLocalY = 0.5` while the bottom rises with the flame.
+4. Order in Layer: `11`.
 
-### 4d. Flame marker (rides the rising burn front)
-1. Right-click `Stage → 2D Object → Sprites → Square`. Name it **`Flame`**.
-2. Color: bright white-yellow (`#FFE066`).
-3. Scale: `X=0.55, Y=0.08, Z=1` (a thin horizontal sliver).
-4. Local position: `X=0, Y=-0.5, Z=-0.02` — the flame starts at the bottom of the stage. `FuelBurner` updates `localPosition.y` every frame so it rides upward along the burn front.
-5. Order in Layer: `12`.
+### 3d. Flame
+1. `Stage → 2D Object → Sprites → Square`. Name **`Flame`**.
+2. Color: `#FFE066` (bright yellow-white).
+3. Local position: `0, -0.5, -0.02`. Scale: `X=0.55, Y=0.08, Z=1` (thin sliver). FuelBurner moves it up the column every frame.
+4. Order in Layer: `12`.
 
-### 4e. Sweet-spot bar (green target band)
-1. `Stage → 2D Object → Sprites → Square`. Name it **`SweetSpotVisual`** (the *script* `SweetSpotBar` will live on the Stage root in §4f — keeping the visual's name distinct avoids confusion).
-2. Color: emerald green (`#3DDC84`), Alpha = 160/255 so it reads as a translucent band.
-3. Local position: `X=0, Y=0, Z=-0.005` (FuelBurner draws in front, SweetSpotVisual behind it).
-4. Scale: `X=0.55, Y=0.1, Z=1` (the script overwrites `localScale.y` and `localPosition.y` at runtime to span the sweet-spot window).
-5. Order in Layer: `10` (behind the fuel/flame, in front of the body).
+### 3e. SweetSpotVisual
+1. `Stage → 2D Object → Sprites → Square`. Name **`SweetSpotVisual`**.
+2. Color: `#3DDC84`, alpha = 160 (translucent green band).
+3. Local position: `0, 0, -0.005`. Scale: `X=0.55, Y=0.1, Z=1`. FuelBurner repositions and Y-scales this at runtime; the prefab values are only what you see in the editor before Play.
+4. Order in Layer: `10`.
 
-### 4f. Components on `Stage` root
-With the `Stage` root selected, add these components:
+### 3f. Components on the `Stage` root
+With the **`Stage`** root selected:
 
-**`Box Collider 2D`**
-- Size: `X=0.6, Y=1.0`
-- Offset: `0, 0`
-- Used only by the jettisoned piece (so the dropped stage has a collider). It does **not** collide with the rocket because of the layer matrix from §1e.
+**`Box Collider 2D`** — Size `0.6, 1.0`, Offset `0, 0`. Used only after detachment (the StageManager moves the piece onto the `JettisonedDebris` layer so it cannot hit the live rocket).
 
-**`Stage` (script)**
-- Burn Duration: `3`
-- Thrust Force: `22`
-- Sweet Spot Start: `0.82`
-- Sweet Spot End: `0.95`
-- Good Tolerance: `0.08`
-- Perfect Boost Velocity: `18`
-- Good Boost Velocity: `9`
-- Fuel Burner: *(drag the **FuelBurner** component you'll add next)*
-- Sweet Spot Bar: *(drag the **SweetSpotBar** component you'll add next)*
-
-**`FuelBurner` (script)** — add to the Stage root.
-- Fuel Fill: drag the **`FuelFill`** child Transform.
+**`FuelBurner` (script)**:
 - Bottom Local Y: `-0.5`
 - Top Local Y: `0.5`
-- Flame: drag the **`Flame`** child Transform.
-- Flame Jitter: `0.02`
+- Fuel Fill: drag the **`FuelFill`** child.
+- Flame: drag the **`Flame`** child.
+- Sweet Spot Bar: drag the **`SweetSpotVisual`** child.
+- Flame Jitter: `0.02`.
 
-**`SweetSpotBar` (script)** — add to the Stage root.
-- Bar: drag the **`SweetSpotVisual`** child Transform.
-- Bottom Local Y: `-0.5`
-- Top Local Y: `0.5`
-
-Now hook the two component references back into the `Stage` script:
-- Stage → Fuel Burner = the FuelBurner you just added.
-- Stage → Sweet Spot Bar = the SweetSpotBar you just added.
-
-### 4g. Save as prefab
-1. Drag the **`Stage`** GameObject into `Assets/Prefabs/`. Name the prefab **`Stage`**.
+### 3g. Save as prefab
+1. Drag **`Stage`** into `Assets/Prefabs/`. Name the prefab **`Stage`**.
 2. Delete the in-scene instance.
 
 ---
 
-## 5. Build the Rocket prefab
+## 4. Build the Rocket prefab
 
-The Rocket is a parent with a Rigidbody2D, a stack of three Stage instances,
-and a small "nose cone" on top. The StageManager will auto-collect the
-Stages in the rocket's children, sorted bottom-to-top by Y.
+The Rocket is a Rigidbody2D parent with three `Stage` instances stacked on
+top of it and a cosmetic nose cone. **There is no Stage script** — each
+stage's gameplay parameters live in the StageManager's `Stages` list, with
+references back to the Stage instance's `Body` Transform and its
+`FuelBurner` component.
 
-### 5a. Root
-1. `GameObject → Create Empty`. Name it **`Rocket`**. Reset Transform.
+### 4a. Root
+1. `GameObject → Create Empty`. Name **`Rocket`**. Reset Transform.
 
-### 5b. Stack three Stage instances
-Drag the `Stage` prefab from `Assets/Prefabs/` onto the `Rocket` three times.
-Rename them and set local Y positions so they touch (each is 1 unit tall):
+### 4b. Stack three Stage instances
+Drag the `Stage` prefab onto `Rocket` three times. Set local Y so they touch (each is 1 unit tall):
 
 | Child name | Local Y |
 | --- | --- |
@@ -208,184 +128,128 @@ Rename them and set local Y positions so they touch (each is 1 unit tall):
 | `Stage_2` (middle) | `1` |
 | `Stage_3` (top)    | `2` |
 
-Tip: optionally tune per-stage values so later stages give bigger boosts but
-have shorter burns. A nice starting curve:
+### 4c. Nose cone
+1. `Rocket → 2D Object → Sprites → Triangle` (or Square). Name **`NoseCone`**.
+2. Color `#E54B4B`. Local position `0, 2.75, 0`. Scale `0.6, 0.5, 1`. Order in Layer `10`.
 
-| Stage | Burn Duration | Thrust Force | Perfect Boost |
-| --- | --- | --- | --- |
-| `Stage_1` | 3.0 | 22 | 16 |
-| `Stage_2` | 2.6 | 26 | 20 |
-| `Stage_3` | 2.2 | 30 | 24 |
-
-### 5c. Nose cone (cosmetic)
-1. Right-click `Rocket → 2D Object → Sprites → Triangle` (or Square, if you prefer). Name it **`NoseCone`**.
-2. Color: deep red (`#E54B4B`).
-3. Local position: `X=0, Y=2.75, Z=0` (sitting on top of `Stage_3`).
-4. Scale: `X=0.6, Y=0.5, Z=1`.
-5. Order in Layer: `10`.
-
-### 5d. Root physics
-On the **`Rocket`** root add:
+### 4d. Components on the `Rocket` root
 
 **`Rigidbody2D`**
 - Body Type: `Dynamic`
-- Material: none
-- Gravity Scale: `0.3` (RocketController will overwrite this in Awake — that's fine).
-- Linear Drag: `0.05`
-- Angular Drag: `0.05`
+- Gravity Scale: `0.3` (RocketController overwrites in Awake, that's fine)
+- Linear Drag: `0.05`, Angular Drag: `0.05`
 - Collision Detection: `Continuous`
 - Interpolate: `Interpolate`
 - Constraints → Freeze Rotation Z: ✔
 
-**`Capsule Collider 2D`** (optional but recommended)
-- Size: `X=0.6, Y=3.2`
-- Offset: `0, 1.1` (centers it on the stack of three stages).
-- Direction: `Vertical`.
+**`Capsule Collider 2D`**
+- Size: `0.6, 3.2`, Offset: `0, 1.1`, Direction: `Vertical`.
 
-**`RocketController` (script)** — leave the defaults from the script.
+**`RocketController` (script)** — defaults are fine. Tweak `Max Vertical Speed`, `Fail Height`, `Auto Restart Delay` later.
 
 **`StageManager` (script)**
-- Stages: leave the list **empty** (the script auto-fills it from children on Awake).
-- Tap Action: drag in `Assets/Input/GameInput.inputactions` → expand → drag the **`Tap`** action reference into this slot. (If you don't see it as a draggable reference, click the small ⊕ next to the field and pick `GameInput → Gameplay → Tap`.)
-- Auto Launch: **on** — the bottom stage ignites on its own, just like Space Frontier. Every tap from then on jettisons the active stage.
-- Auto Launch Delay: `0.4` seconds (a tiny beat before the rocket fires so the player has time to read the scene).
+- **Tap Action:** drag in `Assets/Input/GameInput.inputactions` → expand → drag the `Tap` action onto the field. (Or use the small ⊕ → `GameInput → Gameplay → Tap`.)
+- **Auto Launch:** ✔
+- **Auto Launch Delay:** `0.4`
+- **Debris Layer Name:** `JettisonedDebris` (matches the layer you added in §1).
+- **Stages:** click ⊕ three times. Configure each entry:
 
-### 5e. Save as prefab
-1. Drag the **`Rocket`** root into `Assets/Prefabs/`. Name it **`Rocket`**.
+  | Element | Body (drag from hierarchy) | Fuel Burner            | Burn Duration | Thrust Force | Sweet Spot Start | Sweet Spot End | Good Tolerance | Perfect Boost | Good Boost |
+  | ------- | -------------------------- | ---------------------- | ------------- | ------------ | ---------------- | -------------- | -------------- | ------------- | ---------- |
+  | 0       | `Rocket/Stage_1`           | `Stage_1`'s FuelBurner | 3.0           | 22           | 0.82             | 0.95           | 0.08           | 16            | 8          |
+  | 1       | `Rocket/Stage_2`           | `Stage_2`'s FuelBurner | 2.6           | 26           | 0.82             | 0.95           | 0.08           | 20            | 10         |
+  | 2       | `Rocket/Stage_3`           | `Stage_3`'s FuelBurner | 2.2           | 30           | 0.80             | 0.93           | 0.07           | 24            | 12         |
+
+  Burns get shorter and boosts grow as you climb — keeps the difficulty rising.
+
+### 4e. Save as prefab
+1. Drag **`Rocket`** into `Assets/Prefabs/`. Name it **`Rocket`**.
 2. Delete the in-scene instance.
 
 ---
 
-## 6. Build the gameplay scene
+## 5. Build the gameplay scene
 
-### 6a. Create the scene
+### 5a. Create the scene
 1. `File → New Scene → 2D (URP)`. Save as `Assets/Scenes/Game.unity`.
-2. Add `Game.unity` to **Build Settings → Scenes In Build**.
+2. Add to **Build Settings → Scenes In Build** (required for `SceneManager.LoadScene` auto-restart to work).
 
-### 6b. Hierarchy
-The final hierarchy should look like this:
-
+### 5b. Hierarchy
 ```
 Game (scene)
-├─ Main Camera
-├─ Rocket           (Rocket prefab instance)
-├─ LaunchPad        (visual platform under the rocket)
-├─ GameSystems
-│   └─ GameManager  (empty GO + GameManager script)
-└─ HUD              (Canvas)
-    ├─ HeightLabel  (TMP UGUI)
-    └─ MessageLabel (TMP UGUI)
+├─ Main Camera          (Orthographic + CameraFollow)
+├─ Rocket               (Rocket prefab instance — has RocketController + StageManager)
+└─ LaunchPad            (visual platform under the rocket)
 ```
 
-### 6c. Main Camera
-Select **Main Camera**:
-- Position: `X=0, Y=4, Z=-10`
-- Projection: `Orthographic`
-- Size: `7` (frames the launch pad + first stage; tune to taste)
-- Clear Flags: `Solid Color`, Background `#0B0E1A` (deep space)
-- Add component: **`CameraFollow`**
-  - Target: (drag the `Rocket` instance from the Hierarchy)
+That's it. No GameManager, no HUD canvas, no EventSystem (unless you add UI later).
+
+### 5c. Main Camera
+- Position: `0, 4, -10`.
+- Projection: `Orthographic`. Size: `7`.
+- Clear Flags: `Solid Color`. Background: `#0B0E1A`.
+- Add `CameraFollow`:
+  - Target: drag the `Rocket` instance.
   - Vertical Offset: `2.5`
   - Smooth Time: `0.18`
   - Clamp To Start Y: ✔
 
-### 6d. Rocket
-Drag the **`Rocket`** prefab into the scene. Place it at `X=0, Y=1.6, Z=0`
-so its bottom (`Stage_1`'s bottom edge at local Y = -0.5) sits at world
-Y ≈ 1.1 — just above the launch pad you're about to make.
+### 5d. Rocket
+Drag the `Rocket` prefab into the scene. Position: `0, 1.6, 0` (places `Stage_1`'s bottom at world Y ≈ 1.1, just above the pad).
 
-### 6e. Launch pad
-1. `GameObject → 2D Object → Sprites → Square`. Name it **`LaunchPad`**.
-2. Position: `X=0, Y=0.5, Z=0`.
-3. Scale: `X=3, Y=1, Z=1`.
-4. Color: `#3A3F4B`.
-5. **No collider** — the rocket lifts off untouched; the pad is purely visual.
-
-### 6f. GameSystems / GameManager
-1. `GameObject → Create Empty`. Name **`GameSystems`**.
-2. Child empty **`GameManager`**. Add component **`GameManager`** (script).
-3. Inspector wiring on the `GameManager`:
-   - Rocket: drag the `Rocket` instance.
-   - Hud: leave empty for now (we'll wire it in 6g).
-   - Fall To End Meters: `8`
-   - Auto Restart Delay: `2.5`
-
-### 6g. HUD (Canvas)
-1. `GameObject → UI → Canvas`. Name **`HUD`**.
-   - Render Mode: `Screen Space - Overlay`.
-   - Canvas Scaler: `Scale With Screen Size`, Reference Resolution `1080 × 1920`, Match `0.5`.
-2. Right-click `HUD → UI → Text - TextMeshPro`. Name **`HeightLabel`**.
-   - Anchor: top-center.
-   - Pos Y: `-80`. Width `600`, Height `120`.
-   - Font Size: `90`, Alignment: center, Color: white.
-   - Text: `0 m`.
-3. Right-click `HUD → UI → Text - TextMeshPro`. Name **`MessageLabel`**.
-   - Anchor: middle-center.
-   - Pos Y: `+200`. Width `900`, Height `160`.
-   - Font Size: `120`, Alignment: center, Color: `#3DDC84`.
-   - Text: empty.
-4. Add the **`HUDController`** component to the **`HUD`** GameObject itself.
-   - Height Label: drag `HeightLabel`.
-   - Message Label: drag `MessageLabel`.
-   - Flash Seconds: `0.6`.
-5. Go back to `GameManager` and set its **Hud** field to the **`HUD`** GameObject.
-
-### 6h. EventSystem
-A Canvas auto-creates an `EventSystem`. With the new Input System, Unity may
-prompt you to replace its `Standalone Input Module` with **`Input System UI Input Module`** — accept. (Even though we don't use UI buttons yet, this avoids a runtime warning.)
+### 5e. LaunchPad
+1. `GameObject → 2D Object → Sprites → Square`. Name `LaunchPad`.
+2. Position: `0, 0.5, 0`. Scale: `3, 1, 1`. Color: `#3A3F4B`.
+3. **No collider** — purely visual; the rocket lifts off untouched.
 
 ---
 
-## 7. Press Play — what should happen
+## 6. Press Play — what should happen
 
-1. Scene loads. Rocket sits on the launch pad. HUD reads `0 m`.
-2. After the `Auto Launch Delay` (default 0.4 s) the **bottom stage auto-ignites**. You should see:
-   - The orange `FuelFill` shrinking from the bottom up (top edge pinned).
-   - The yellow `Flame` sliver riding the rising bottom edge.
-   - The green sweet-spot band sitting between ~82% and ~95% of the stage's height.
-   - The rocket starting to rise; the camera following smoothly.
-3. **Tap when the flame is inside the green band:** `PERFECT!` flashes, the rocket gets a big velocity kick, the spent stage detaches and tumbles off-screen, and the next stage ignites.
-4. **Tap too early/late:** `Too early!` flashes, no boost, the stage detaches violently.
-5. **No tap until burn ends:** `Burned out` flashes, the stage detaches without boost, and the next stage ignites automatically.
-6. After all three stages: rocket coasts, decelerates, peaks, falls. Once it has fallen `8 m` from its apogee, the run ends, the apogee height is shown, and the scene auto-reloads after `2.5 s`.
+1. Rocket sits on the launch pad. After `Auto Launch Delay` (0.4 s) the bottom stage auto-ignites.
+2. Watch the orange FuelFill shrink (top pinned), the yellow Flame ride the rising bottom edge, and the green band sit between ~82 % and ~95 % of the column. The rocket starts to rise; the camera glides up with it.
+3. **Tap when the flame is inside the green band** → console logs `Stage 0 -> Perfect (boost 16)`, the rocket gets a punchy velocity kick, `Stage_1` detaches and tumbles off-screen, `Stage_2` ignites.
+4. **Tap too early/late** → logs `Bad (boost 0)`, no boost, stage detaches with extra spin/sideways kick.
+5. **No tap until burn ends** → logs `BurnedOut (boost 0)`, stage detaches without boost, next stage ignites automatically.
+6. After all three stages, the rocket coasts, decelerates, peaks, falls. When it crosses back below `failHeight` (default `0` m above the pad), `RocketController` logs the apogee and reloads the scene after 2 s.
 
-Editor shortcut: **Space** is bound to the same `Tap` action, so you can play the whole game with one key on desktop.
+Editor shortcut: **Space** is bound to the same Tap action.
 
 ---
 
-## 8. Tuning knobs (the ones you'll touch first)
+## 7. The knobs you'll touch first
 
 | Where | Field | Effect |
 | --- | --- | --- |
-| `Stage` prefab | `Burn Duration` | How long the player has to read the sweet spot. Lower = harder. |
-| `Stage` prefab | `Sweet Spot Start / End` | Tighter window = harder. Default `0.82–0.95` is forgiving. |
-| `Stage` prefab | `Good Tolerance` | Bigger = forgives near-misses. |
-| `Stage` prefab | `Perfect Boost Velocity` | Punch on a clean tap. Tune for "wow". |
-| `Rocket` root | `RocketController → Max Vertical Speed` | Caps how fast the camera has to chase. |
-| `Rocket` root | `Rigidbody2D → Linear Drag` | Higher = rocket loses speed faster after the last stage. |
-| Scene | `Physics2D.gravity` (Project Settings) | Global feel of falling. |
-| `Main Camera` | `Orthographic Size` | Zoom. Smaller = tighter framing, more drama. |
-| `CameraFollow` | `Smooth Time` | Lower = snappier follow, less floaty. |
+| `StageManager → Stages[i]` | `Burn Duration` | Lower = less time to read the sweet spot. |
+| `StageManager → Stages[i]` | `Sweet Spot Start / End` | Tighter window = harder. |
+| `StageManager → Stages[i]` | `Good Tolerance` | Bigger = forgives near-misses. |
+| `StageManager → Stages[i]` | `Perfect Boost / Good Boost` | Tune the "wow" on a clean tap. |
+| `RocketController` | `Max Vertical Speed` | Caps how fast the camera has to chase. |
+| `RocketController` | `Fail Height` | Where "falling back" counts as run-over. |
+| `RocketController` | `Auto Restart Delay` | Pause between death and scene reload. |
+| `Main Camera` | `Orthographic Size` | Zoom — smaller = more drama. |
+| `CameraFollow` | `Smooth Time` | Lower = snappier, less floaty. |
 
 ---
 
-## 9. Known intentional non-goals (do not add yet)
+## 8. Intentional non-goals (Day 1)
 
 - No particles, no audio, no menu, no shop, no currency, no skins.
-- No "explosion" art on Bad jettisons — the detached piece just tumbles harder for now.
-- No background parallax — that's its own pass once the core feels right.
-- No save/load of best height — pure session-level for Day 1.
+- No on-screen height readout — apogee prints to the console for now.
+- No "explosion" art on Bad jettisons — the detached piece just tumbles harder.
+- No background parallax.
+- No persistent best-height save.
 
-These are explicitly out of scope per the project brief. Build them in Day 2
-once the core loop "feels exactly like Space Frontier".
+Build these in Day 2 once the core feels right.
 
 ---
 
-## 10. Troubleshooting
+## 9. Troubleshooting
 
-- **Rocket falls through the launch pad on Play:** the pad has no collider — that's intentional. If you don't want any drop at all, set the `Rocket`'s starting position so its bottom is already above the pad surface (Y ≥ 1.1).
-- **Tap does nothing:** check that **Active Input Handling** is set to *Input System Package*, and that the `StageManager → Tap Action` field is wired to `GameInput → Gameplay → Tap`.
-- **`PERFECT!` never fires:** verify the `Stage` prefab's `Sweet Spot Start/End` aren't both `0` or both `1`. Defaults: `0.82` and `0.95`.
-- **Green bar appears in the wrong place:** make sure `FuelBurner.bottomLocalY / topLocalY` and `SweetSpotBar.bottomLocalY / topLocalY` are identical on the prefab. Both should be `-0.5` and `0.5` with the suggested stage scale.
-- **Camera shoots way past the rocket:** lower `CameraFollow.verticalOffset` or raise `Smooth Time`.
-- **Dropped stage knocks the rocket sideways:** the `JettisonedDebris` layer collision matrix isn't unticked against the rocket's layer. Re-check §1e.
+- **Tap does nothing:** check that *Active Input Handling* is set to *Input System Package*, and that `StageManager → Tap Action` is wired to `GameInput → Gameplay → Tap`.
+- **`Stage 0 -> Perfect` never fires:** verify the `Stages[0]` entry's `Sweet Spot Start/End` aren't both `0` or both `1`. Defaults: `0.82` and `0.95`.
+- **Green bar appears in the wrong place / off-stage:** check that the FuelBurner's `Bottom Local Y / Top Local Y` (default `-0.5` / `0.5`) match the actual vertical bounds of your `Body` sprite at scale 1.
+- **Dropped stage knocks the rocket sideways:** the `JettisonedDebris` layer collision matrix isn't unticked against the rocket's layer (§1).
+- **Run never ends:** the rocket isn't falling below `failHeight` because of horizontal drift. Lower `RocketController → Max Horizontal Speed`, or raise `Fail Height` to make the trigger more forgiving.
+- **Scene reload throws "scene not in build settings":** add `Game.unity` to *File → Build Settings → Scenes In Build*.

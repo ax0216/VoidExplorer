@@ -1,11 +1,12 @@
 using UnityEngine;
 
-namespace VoidExplorer.CameraRig
+namespace VoidExplorer
 {
     /// <summary>
     /// Smoothly follows the rocket on the Y axis (and only the Y axis — X is
-    /// pinned so the camera never side-scrolls). Anchored so it can never
-    /// drop below its starting Y (the launch pad stays visible at the start).
+    /// pinned so the camera never side-scrolls). Anchored so it never drops
+    /// below its starting Y, which keeps the launch pad framed at the start
+    /// even though the rocket sits a couple of units above it.
     /// </summary>
     public class CameraFollow : MonoBehaviour
     {
@@ -40,9 +41,8 @@ namespace VoidExplorer.CameraRig
             float desiredY = target.position.y + verticalOffset;
             if (clampToStartY && desiredY < startY) desiredY = startY;
 
-            float newY = Mathf.SmoothDamp(transform.position.y, desiredY, ref yVelocity, smoothTime);
             Vector3 p = transform.position;
-            p.y = newY;
+            p.y = Mathf.SmoothDamp(p.y, desiredY, ref yVelocity, smoothTime);
             transform.position = p;
         }
     }
