@@ -3,42 +3,43 @@ using UnityEngine;
 namespace VoidExplorer
 {
     /// <summary>
-    /// Pure-visual driver for one stage. Owns three optional child
-    /// transforms:
+    /// Pure visual driver for one stage. Operates on three optional
+    /// children of this GameObject:
     ///   * fuelFill     — the orange column. Top edge stays pinned at
-    ///                    topLocalY while the bottom edge rises as the
-    ///                    burn progresses 0 -> 1.
+    ///                    topLocalY while the bottom edge rises with the
+    ///                    flame as the burn progresses 0 -> 1.
     ///   * flame        — the bright sliver that rides the rising bottom
     ///                    edge of the fuel (the "burn front") — this is
     ///                    what the player reads against the green band.
     ///   * sweetSpotBar — the translucent green band placed where the
     ///                    flame will sit during the sweet-spot window.
     ///
-    /// All three are optional; the gameplay works with none of them
+    /// All three are optional; the gameplay still works with none of them
     /// wired up. Sprites are assumed to be 1 Unity unit tall at scale 1
-    /// (the default Sprites/Square sprite is).
+    /// (the default Sprites/Square sprite is — adjust your scales if your
+    /// art is a different intrinsic size).
     /// </summary>
     public class FuelBurner : MonoBehaviour
     {
         [Header("Column bounds (local Y)")]
-        [Tooltip("Local Y of the bottom of the fuel column — where the flame starts at progress 0.")]
+        [Tooltip("Local Y where the flame sits at burn progress 0.")]
         [SerializeField] private float bottomLocalY = -0.5f;
 
-        [Tooltip("Local Y of the top of the fuel column — where the flame arrives at progress 1.")]
+        [Tooltip("Local Y where the flame arrives at burn progress 1.")]
         [SerializeField] private float topLocalY = 0.5f;
 
         [Header("Visuals (optional)")]
-        [Tooltip("Sprite that represents remaining fuel. At progress 0 it spans the full column; at progress 1 it has zero height. Top edge stays pinned at topLocalY.")]
+        [Tooltip("Remaining-fuel sprite. At progress 0 it spans the full column; at progress 1 it has zero height.")]
         [SerializeField] private Transform fuelFill;
 
-        [Tooltip("Sprite that rides the rising bottom edge of the remaining fuel.")]
+        [Tooltip("Sprite that rides the rising bottom edge of the fuel column.")]
         [SerializeField] private Transform flame;
 
-        [Tooltip("Sprite for the green 'tap here' band. ConfigureSweetSpot() repositions and Y-scales it to span the sweet-spot window.")]
+        [Tooltip("Sprite for the green 'tap here' band. ConfigureSweetSpot() repositions and Y-scales it at runtime.")]
         [SerializeField] private Transform sweetSpotBar;
 
         [Header("Flame")]
-        [Tooltip("Optional jitter applied to the flame's local X to sell the burn.")]
+        [Tooltip("Optional jitter on the flame's local X each frame to sell the burn.")]
         [SerializeField] private float flameJitter = 0.02f;
 
         private Vector3 fuelFillStartScale;
@@ -50,6 +51,7 @@ namespace VoidExplorer
 
         /// <summary>
         /// 0 = fuel full / just started. 1 = fuel empty / burn finished.
+        /// Drives the fuel-fill shrink and the flame-marker rise.
         /// </summary>
         public void SetBurnProgress(float progress01)
         {
@@ -76,9 +78,9 @@ namespace VoidExplorer
         }
 
         /// <summary>
-        /// Place the sweet-spot bar so it visually covers the
-        /// [start01 .. end01] window of the burn — i.e. exactly where the
-        /// flame will be when a tap counts as Perfect.
+        /// Places the green band so it visually covers the
+        /// [start01 .. end01] window of the burn — exactly where the flame
+        /// will be when a tap counts as Perfect.
         /// </summary>
         public void ConfigureSweetSpot(float start01, float end01)
         {

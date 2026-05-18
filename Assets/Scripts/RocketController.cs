@@ -1,107 +1,87 @@
 using UnityEngine;
-using UnityEngine.SceneManagement;
 
 namespace VoidExplorer
 {
     /// <summary>
-    /// The rocket's physics body. Owns the Rigidbody2D, applies thrust /
-    /// boost on behalf of the StageManager, tracks height, and ends the run
-    /// cleanly (auto-reloads the active scene) once the rocket has been
-    /// airborne and then fallen back to the launch pad.
+    /// Owns the rocket's Rigidbody2D and exposes the minimum surface the
+    /// gameplay needs: a one-shot Launch trigger, continuous thrust while a
+    /// stage burns, and impulsive boosts on jettison.
     ///
-    /// This class is intentionally thin: gameplay logic lives in
-    /// StageManager. Anything physics-shaped lives here.
+    /// Gravity is kept at zero until Launch() fires, so the rocket sits
+    /// perfectly still on the pad no matter where you parked it in the
+    /// scene. After launch it falls under the configured gravityScale and
+    /// the thrust from the active stage keeps it climbing.
     /// </summary>
     [RequireComponent(typeof(Rigidbody2D))]
     public class RocketController : MonoBehaviour
     {
-        [Header("Physics tuning")]
-        [Tooltip("Gravity scale applied to the rocket's Rigidbody2D. Space Frontier feels light — ~0.3 reads well.")]
+        [Header("Physics")]
+        [Tooltip("Gravity scale applied to the rocket AFTER launch. Space Frontier feels light around 0.3.")]
         [SerializeField] private float gravityScale = 0.3f;
 
-        [Tooltip("Damp horizontal drift so the rocket reads as 'going up'. Hard cap, not a spring.")]
+        [Tooltip("Hard cap on horizontal drift so the rocket reads as 'going up'.")]
         [SerializeField] private float maxHorizontalSpeed = 2.5f;
 
-        [Tooltip("Hard cap on vertical speed so chained Perfects don't slingshot the camera.")]
+        [Tooltip("Hard cap on vertical speed so chained Perfects don't slingshot past the camera.")]
         [SerializeField] private float maxVerticalSpeed = 35f;
 
-        [Header("Run end")]
-        [Tooltip("Minimum height (meters above the launch pad) the rocket must reach before falling back counts as a 'run over'. Stops Game-Over from firing while the rocket is still on the pad.")]
-        [SerializeField] private float minPeakBeforeFail = 5f;
-
-        [Tooltip("Once the rocket has cleared minPeakBeforeFail and then fallen back to this height (meters above the launch pad), the run ends.")]
-        [SerializeField] private float failHeight = 0f;
-
-        [Tooltip("Delay (seconds) between run-over and scene reload.")]
-        [SerializeField] private float autoRestartDelay = 2f;
-
         private Rigidbody2D rb;
-        private float launchPadY;
-        private float maxHeight;
-        private bool runEnded;
+        private bool launched;
 
-        public float CurrentHeight => Mathf.Max(0f, transform.position.y - launchPadY);
-        public float MaxHeight => maxHeight;
-        public bool IsAlive => !runEnded;
+        public bool Launched => launched;
         public Rigidbody2D Body => rb;
 
         private void Awake()
         {
             rb = GetComponent<Rigidbody2D>();
-            rb.gravityScale = gravityScale;
+            rb.gravityScale = 0f;                                   // frozen on the pad
             rb.freezeRotation = true;
             rb.collisionDetectionMode = CollisionDetectionMode2D.Continuous;
             rb.interpolation = RigidbodyInterpolation2D.Interpolate;
-            launchPadY = transform.position.y;
+        }
+
+        /// <summary>
+        /// Begin the run. Enables gravity so the rocket can be acted on by
+        /// thrust and falls back when its stages are spent. Idempotent.
+        /// </summary>
+        public void Launch()
+        {
+            if (launched) return;
+            launched = true;
+            rb.gravityScale = gravityScale;
         }
 
         private void FixedUpdate()
         {
-            if (runEnded) return;
+            if (!launched) return;
 
             Vector2 v = rb.linearVelocity;
             if (Mathf.Abs(v.x) > maxHorizontalSpeed) v.x = Mathf.Sign(v.x) * maxHorizontalSpeed;
             if (v.y > maxVerticalSpeed) v.y = maxVerticalSpeed;
             rb.linearVelocity = v;
-
-            if (CurrentHeight > maxHeight) maxHeight = CurrentHeight;
-
-            if (maxHeight > minPeakBeforeFail && CurrentHeight <= failHeight)
-                EndRun();
         }
 
         /// <summary>
-        /// Continuous thrust applied every FixedUpdate by the currently
-        /// burning Stage. Force, not impulse — so the magnitude is in
-        /// Newtons, integrated over Time.fixedDeltaTime.
+        /// Continuous upward force from the currently burning stage. Called
+        /// every FixedUpdate by the StageManager — must be ForceMode2D.Force
+        /// (Newtons) so the integration is rate-independent.
         /// </summary>
         public void ApplyThrust(float force)
         {
-            if (runEnded) return;
+            if (!launched) return;
             rb.AddForce(Vector2.up * force, ForceMode2D.Force);
         }
 
         /// <summary>
-        /// Impulsive vertical kick. Used for jettison boosts. We set a
-        /// velocity floor rather than adding force so a Perfect always
-        /// feels punchy regardless of current speed.
+        /// Impulsive jettison boost. We set a velocity floor instead of
+        /// adding force so a Perfect always feels punchy, even at top speed.
         /// </summary>
         public void ApplyBoost(float verticalVelocity)
         {
-            if (runEnded) return;
+            if (!launched) return;
             Vector2 v = rb.linearVelocity;
             v.y = Mathf.Max(v.y, verticalVelocity);
             rb.linearVelocity = v;
         }
-
-        private void EndRun()
-        {
-            if (runEnded) return;
-            runEnded = true;
-            Debug.Log($"[VoidExplorer] Run ended. Apogee: {Mathf.RoundToInt(maxHeight)} m. Reloading in {autoRestartDelay}s.");
-            Invoke(nameof(Restart), autoRestartDelay);
-        }
-
-        private void Restart() => SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
     }
 }

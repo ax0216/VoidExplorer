@@ -6,16 +6,20 @@ using UnityEngine.InputSystem;
 namespace VoidExplorer
 {
     /// <summary>
-    /// The whole staging gameplay loop, in one place:
-    ///  * holds the ordered list of stages (bottom -> top),
-    ///  * auto-launches the bottom stage after a short beat,
-    ///  * ticks the active stage's burn in FixedUpdate and applies thrust,
-    ///  * listens for taps and resolves them into Perfect / Good / Bad,
-    ///  * detaches the spent stage as a tumbling rigid body,
-    ///  * starts the next stage's burn.
+    /// The whole staging loop, in one place.
     ///
-    /// Each StageEntry below is one rung of the rocket. Order in the list
-    /// is bottom -> top and matches the order they will fire.
+    ///  * Holds the ordered list of stages (bottom -> top) in the Inspector.
+    ///    Each StageEntry carries its own burn time, thrust, sweet-spot
+    ///    window, and boost values plus references to the visual body it
+    ///    should detach on jettison and the FuelBurner that drives its
+    ///    fuel column / flame / green band.
+    ///  * Auto-launches the rocket the moment the scene starts.
+    ///  * Applies thrust in FixedUpdate (force, not impulse).
+    ///  * Polls Mouse / Touch / Space every frame and resolves a tap into
+    ///    either a Perfect (in sweet spot, big boost) or Off-time (outside
+    ///    sweet spot, small boost).
+    ///  * On jettison, detaches the stage body and turns it into a tumbling
+    ///    physics piece, then ignites the next stage.
     /// </summary>
     [RequireComponent(typeof(RocketController))]
     public class StageManager : MonoBehaviour
@@ -23,89 +27,59 @@ namespace VoidExplorer
         [Serializable]
         public class StageEntry
         {
-            [Tooltip("The stage's GameObject. Detached on jettison and turned into debris. The FuelBurner should live on this GameObject or one of its children.")]
+            [Tooltip("Visual / collider GameObject for this stage. Detached and turned into debris on jettison. The FuelBurner should live on this Transform or one of its children so it gets destroyed with it.")]
             public Transform body;
 
-            [Tooltip("Drives the fuel column, flame, and sweet-spot bar visuals for this stage.")]
+            [Tooltip("Drives the fuel column, flame, and sweet-spot band visuals for this stage.")]
             public FuelBurner fuelBurner;
 
             [Header("Burn")]
-            [Tooltip("How long this stage burns (seconds) before it auto-ejects.")]
-            public float burnDuration = 3.0f;
+            [Tooltip("How long this stage burns (seconds) before it auto-detaches with no boost.")]
+            public float burnDuration = 3f;
 
             [Tooltip("Continuous upward force applied to the rocket while burning.")]
             public float thrustForce = 22f;
 
-            [Header("Sweet-spot window (normalized 0..1 across burnDuration)")]
-            [Tooltip("Start of the green band. 0 = launch, 1 = burn finished.")]
+            [Header("Sweet spot (normalized across burn)")]
             [Range(0f, 1f)] public float sweetSpotStart = 0.82f;
-
-            [Tooltip("End of the green band.")]
             [Range(0f, 1f)] public float sweetSpotEnd = 0.95f;
 
-            [Tooltip("Extra tolerance around the green band that still counts as a 'Good' tap (normalized).")]
-            [Range(0f, 0.3f)] public float goodTolerance = 0.08f;
-
             [Header("Boost on jettison")]
-            [Tooltip("Vertical velocity floor applied to the rocket on a Perfect tap.")]
+            [Tooltip("Velocity floor on a Perfect tap (inside the sweet spot).")]
             public float perfectBoost = 18f;
 
-            [Tooltip("Vertical velocity floor applied to the rocket on a Good tap.")]
-            public float goodBoost = 9f;
+            [Tooltip("Velocity floor on any tap that lands outside the sweet spot.")]
+            public float offTimeBoost = 7f;
         }
-
-        public enum Outcome { Perfect, Good, Bad, BurnedOut }
 
         [Header("Stages (bottom -> top)")]
         [SerializeField] private List<StageEntry> stages = new List<StageEntry>();
 
-        [Header("Input")]
-        [Tooltip("Reference to the Tap action in Assets/Input/GameInput.inputactions.")]
-        [SerializeField] private InputActionReference tapAction;
-
-        [Header("Auto-launch")]
-        [Tooltip("If true, the bottom stage ignites on its own after autoLaunchDelay (Space Frontier behavior). If false, the first tap launches.")]
-        [SerializeField] private bool autoLaunch = true;
-
-        [Tooltip("Seconds between scene load and ignition. Gives the player a beat to read the screen.")]
-        [SerializeField] private float autoLaunchDelay = 0.4f;
-
         [Header("Jettisoned debris")]
-        [Tooltip("Gravity scale applied to a detached stage so it falls away cleanly.")]
         [SerializeField] private float debrisGravityScale = 1.2f;
-
-        [Tooltip("Random sideways velocity (m/s) given to a normally-detached stage.")]
         [SerializeField] private float debrisSidewaysKick = 1.5f;
+        [SerializeField] private float debrisSpinDegPerSec = 360f;
+        [SerializeField] private float debrisLifetime = 5f;
 
-        [Tooltip("Extra sideways velocity / spin on a Bad-timed jettison so it 'explodes' visually.")]
-        [SerializeField] private float debrisViolentMultiplier = 2.5f;
-
-        [Tooltip("Seconds before a jettisoned stage destroys itself.")]
-        [SerializeField] private float debrisLifetime = 6f;
-
-        [Tooltip("Optional layer name the detached pieces are moved onto so they cannot re-collide with the live rocket.")]
+        [Tooltip("Optional layer that detached stages are moved onto so they cannot re-collide with the live rocket. Leave blank to skip.")]
         [SerializeField] private string debrisLayerName = "JettisonedDebris";
 
         private RocketController rocket;
         private int currentIndex = -1;
-        private bool launched;
         private bool burning;
         private float burnElapsed;
 
-        public bool Launched => launched;
         public StageEntry CurrentStage => (currentIndex >= 0 && currentIndex < stages.Count) ? stages[currentIndex] : null;
-        public float CurrentBurnProgress => (CurrentStage == null || CurrentStage.burnDuration <= 0f) ? 0f : Mathf.Clamp01(burnElapsed / CurrentStage.burnDuration);
 
         private void Awake()
         {
             rocket = GetComponent<RocketController>();
 
-            // Make sure every stage's sweet-spot window is well-ordered, and
-            // pre-place the green band on every stage so upper stages also
-            // show the player where they'll need to tap when their turn comes.
+            // Pre-place the sweet-spot band on every stage so the upper
+            // stages also show the player where they'll need to tap.
             for (int i = 0; i < stages.Count; i++)
             {
-                var s = stages[i];
+                StageEntry s = stages[i];
                 if (s.sweetSpotEnd < s.sweetSpotStart)
                     (s.sweetSpotStart, s.sweetSpotEnd) = (s.sweetSpotEnd, s.sweetSpotStart);
 
@@ -117,69 +91,10 @@ namespace VoidExplorer
             }
         }
 
-        private void OnEnable()
-        {
-            if (tapAction != null && tapAction.action != null)
-            {
-                tapAction.action.performed += OnTap;
-                tapAction.action.Enable();
-            }
-        }
-
-        private void OnDisable()
-        {
-            if (tapAction != null && tapAction.action != null)
-            {
-                tapAction.action.performed -= OnTap;
-                tapAction.action.Disable();
-            }
-        }
-
         private void Start()
         {
-            if (!autoLaunch) return;
-            if (autoLaunchDelay > 0f) Invoke(nameof(Launch), autoLaunchDelay);
-            else Launch();
-        }
-
-        private void FixedUpdate()
-        {
-            // Thrust is a continuous force, so it must be applied on the
-            // physics tick to behave consistently regardless of render rate.
-            if (!burning) return;
-            var s = CurrentStage;
-            if (s == null) { burning = false; return; }
-
-            burnElapsed += Time.fixedDeltaTime;
-            rocket.ApplyThrust(s.thrustForce);
-
-            if (s.fuelBurner != null) s.fuelBurner.SetBurnProgress(CurrentBurnProgress);
-
-            if (burnElapsed >= s.burnDuration)
-                Jettison(Outcome.BurnedOut, 0f);
-        }
-
-        private void OnTap(InputAction.CallbackContext _)
-        {
-            if (!rocket.IsAlive) return;
-
-            if (!launched) { Launch(); return; }
-            if (!burning) return;
-
-            var s = CurrentStage;
-            if (s == null) return;
-
-            float p = CurrentBurnProgress;
-            if (p >= s.sweetSpotStart && p <= s.sweetSpotEnd)
-            {
-                Jettison(Outcome.Perfect, s.perfectBoost);
-                return;
-            }
-
-            float lo = Mathf.Max(0f, s.sweetSpotStart - s.goodTolerance);
-            float hi = Mathf.Min(1f, s.sweetSpotEnd + s.goodTolerance);
-            if (p >= lo && p <= hi) Jettison(Outcome.Good, s.goodBoost);
-            else Jettison(Outcome.Bad, 0f);
+            // "Auto-launch upward immediately on Play."
+            Launch();
         }
 
         private void Launch()
@@ -189,52 +104,55 @@ namespace VoidExplorer
                 Debug.LogError("[VoidExplorer] StageManager has no stages configured.");
                 return;
             }
-            launched = true;
+            rocket.Launch();
             currentIndex = 0;
             burning = true;
             burnElapsed = 0f;
-
-            var s = stages[0];
-            if (s.fuelBurner != null)
-            {
-                s.fuelBurner.ConfigureSweetSpot(s.sweetSpotStart, s.sweetSpotEnd);
-                s.fuelBurner.SetBurnProgress(0f);
-            }
         }
 
-        private void Jettison(Outcome outcome, float boost)
+        private void Update()
         {
-            var s = CurrentStage;
-            if (s == null) return;
+            if (!burning) return;
 
-            if (boost > 0f) rocket.ApplyBoost(boost);
-            Debug.Log($"[VoidExplorer] Stage {currentIndex} -> {outcome} (boost {boost})");
+            // Read the tap directly from the new Input System — no asset
+            // wiring required. Any of these three counts as a tap.
+            bool tapped =
+                (Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame) ||
+                (Touchscreen.current != null && Touchscreen.current.primaryTouch.press.wasPressedThisFrame) ||
+                (Keyboard.current != null && Keyboard.current.spaceKey.wasPressedThisFrame);
 
-            // Detach the visual body and turn it into a tumbling rigid body.
+            if (!tapped) return;
+
+            StageEntry s = stages[currentIndex];
+            float p = (s.burnDuration <= 0f) ? 1f : Mathf.Clamp01(burnElapsed / s.burnDuration);
+            bool inSweetSpot = p >= s.sweetSpotStart && p <= s.sweetSpotEnd;
+            Jettison(inSweetSpot ? s.perfectBoost : s.offTimeBoost, violent: !inSweetSpot);
+        }
+
+        private void FixedUpdate()
+        {
+            if (!burning) return;
+
+            StageEntry s = stages[currentIndex];
+            burnElapsed += Time.fixedDeltaTime;
+            rocket.ApplyThrust(s.thrustForce);
+
+            if (s.fuelBurner != null)
+                s.fuelBurner.SetBurnProgress(Mathf.Clamp01(burnElapsed / s.burnDuration));
+
+            // Burn ran out before the player tapped: detach with no boost.
+            if (burnElapsed >= s.burnDuration)
+                Jettison(0f, violent: true);
+        }
+
+        private void Jettison(float boostVelocity, bool violent)
+        {
+            StageEntry s = stages[currentIndex];
+
+            if (boostVelocity > 0f) rocket.ApplyBoost(boostVelocity);
+
             if (s.body != null)
-            {
-                bool violent = outcome == Outcome.Bad;
-                s.body.SetParent(null, worldPositionStays: true);
-
-                int debrisLayer = string.IsNullOrEmpty(debrisLayerName) ? -1 : LayerMask.NameToLayer(debrisLayerName);
-                if (debrisLayer >= 0) SetLayerRecursive(s.body.gameObject, debrisLayer);
-
-                if (!s.body.TryGetComponent(out Rigidbody2D rb))
-                    rb = s.body.gameObject.AddComponent<Rigidbody2D>();
-                rb.bodyType = RigidbodyType2D.Dynamic;
-                rb.gravityScale = debrisGravityScale;
-                rb.interpolation = RigidbodyInterpolation2D.Interpolate;
-                rb.collisionDetectionMode = CollisionDetectionMode2D.Continuous;
-
-                float kick = debrisSidewaysKick * (violent ? debrisViolentMultiplier : 1f);
-                float spin = 360f * (violent ? debrisViolentMultiplier : 1f);
-                rb.linearVelocity = rocket.Body.linearVelocity + new Vector2(
-                    UnityEngine.Random.Range(-kick, kick),
-                    violent ? -2f : -0.5f);
-                rb.angularVelocity = UnityEngine.Random.Range(-spin, spin);
-
-                Destroy(s.body.gameObject, debrisLifetime);
-            }
+                DetachAsDebris(s.body, violent);
 
             burning = false;
             currentIndex++;
@@ -243,7 +161,7 @@ namespace VoidExplorer
             if (currentIndex < stages.Count)
             {
                 burning = true;
-                var next = stages[currentIndex];
+                StageEntry next = stages[currentIndex];
                 if (next.fuelBurner != null)
                 {
                     next.fuelBurner.ConfigureSweetSpot(next.sweetSpotStart, next.sweetSpotEnd);
@@ -252,10 +170,36 @@ namespace VoidExplorer
             }
         }
 
+        private void DetachAsDebris(Transform body, bool violent)
+        {
+            body.SetParent(null, worldPositionStays: true);
+
+            int debrisLayer = string.IsNullOrEmpty(debrisLayerName) ? -1 : LayerMask.NameToLayer(debrisLayerName);
+            if (debrisLayer >= 0) SetLayerRecursive(body.gameObject, debrisLayer);
+
+            if (!body.TryGetComponent(out Rigidbody2D rb))
+                rb = body.gameObject.AddComponent<Rigidbody2D>();
+            rb.bodyType = RigidbodyType2D.Dynamic;
+            rb.gravityScale = debrisGravityScale;
+            rb.interpolation = RigidbodyInterpolation2D.Interpolate;
+            rb.collisionDetectionMode = CollisionDetectionMode2D.Continuous;
+
+            float kick = debrisSidewaysKick * (violent ? 2.5f : 1f);
+            float spin = debrisSpinDegPerSec * (violent ? 2.5f : 1f);
+
+            rb.linearVelocity = rocket.Body.linearVelocity + new Vector2(
+                UnityEngine.Random.Range(-kick, kick),
+                violent ? -2f : -0.5f);
+            rb.angularVelocity = UnityEngine.Random.Range(-spin, spin);
+
+            UnityEngine.Object.Destroy(body.gameObject, debrisLifetime);
+        }
+
         private static void SetLayerRecursive(GameObject go, int layer)
         {
             go.layer = layer;
-            foreach (Transform child in go.transform) SetLayerRecursive(child.gameObject, layer);
+            foreach (Transform child in go.transform)
+                SetLayerRecursive(child.gameObject, layer);
         }
     }
 }
